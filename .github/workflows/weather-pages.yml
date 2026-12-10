@@ -51,6 +51,16 @@ jobs:
           if ! python3 scripts/collect_setouchi_tide.py 20 _site/data/wakamatsu-tide.json; then
             echo "::warning::Wakamatsu tide table unavailable; other venues are unaffected."
           fi
+          if ! timeout 70s bash -c '
+            set -e
+            if ! command -v pdftotext >/dev/null; then
+              timeout 32s sudo apt-get update -qq
+              timeout 25s sudo apt-get install -y -qq --no-install-recommends poppler-utils poppler-data
+            fi
+            python3 scripts/collect_miyajima_tide.py _site/data/miyajima-tide.json
+          '; then
+            echo "::warning::Miyajima racecard tide data unavailable; other venues are unaffected."
+          fi
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
