@@ -1,4 +1,4 @@
-"""Collect only numeric official tide-table data for Tokuyama, Kojima, Shimonoseki and Omura."""
+"""Collect only numeric official tide-table data for Tokuyama, Kojima, Shimonoseki, Wakamatsu and Omura."""
 from argparse import ArgumentParser
 from datetime import date, datetime, timedelta
 from hashlib import sha256
@@ -15,12 +15,13 @@ SOURCES = {
     '18': 'https://www.boatrace-tokuyama.jp/modules/datafile/?page=index_tide_table',
     '19': 'https://www.boatrace-shimonoseki.jp/modules/datafile/?page=index_tide_table',
     '16': 'https://www.kojimaboat.jp/01shiomi/shiomi.htm',
+    '20': 'https://www.wmb.jp/modules/datafile/?page=index_tide_table',
     '24': 'https://alb.omurakyotei.jp/sio/',
 }
 PHASES = {'大潮', '中潮', '小潮', '長潮', '若潮'}
 DAYS = '月火水木金土日'
 EMPTY = {'-', '―', '－', '—', 'なし', ''}
-FULL_DATE_TITLE = {'18': 'ボートレース徳山', '19': 'ボートレース下関'}
+FULL_DATE_TITLE = {'18': 'ボートレース徳山', '19': 'ボートレース下関', '20': 'ボートレース若松'}
 FULL_DATE_HEADER = ['日付', '干潮', '満潮']
 KOJI = ['日付', '日程', '満潮時刻', '干潮時刻', '潮周り']
 
@@ -41,7 +42,7 @@ def clocks(s):
 def event_height(s, times):
     if not times and s in EMPTY:
         return []
-    if len(times) != 1 or not re.fullmatch(r'-?\d{1,2}\.\d{1,2}\s*m', s):
+    if len(times) != 1 or not re.fullmatch(r'-?\d{1,2}(?:\.\d{1,2})?\s*m', s):
         raise ValueError('unexpected height or missing corresponding time')
     return [float(s[:-1])]
 
