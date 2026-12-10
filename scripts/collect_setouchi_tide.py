@@ -1,7 +1,9 @@
-"""Collect only numeric official tide-table data for Tokuyama, Kojima and Shimonoseki."""
+"""Collect only numeric official tide-table data for Tokuyama, Kojima, Shimonoseki and Omura."""
 from argparse import ArgumentParser
 from datetime import date, datetime, timedelta
 from hashlib import sha256
+from html import unescape
+from unicodedata import normalize
 from pathlib import Path
 from subprocess import run
 import json
@@ -13,6 +15,7 @@ SOURCES = {
     '18': 'https://www.boatrace-tokuyama.jp/modules/datafile/?page=index_tide_table',
     '19': 'https://www.boatrace-shimonoseki.jp/modules/datafile/?page=index_tide_table',
     '16': 'https://www.kojimaboat.jp/01shiomi/shiomi.htm',
+    '24': 'https://alb.omurakyotei.jp/sio/',
 }
 PHASES = {'大潮', '中潮', '小潮', '長潮', '若潮'}
 DAYS = '月火水木金土日'
@@ -43,8 +46,57 @@ def event_height(s, times):
     return [float(s[:-1])]
 
 
+def parse_omura(html, anchor):
+    # The event table has no year. Anchor to the source's date in both the
+    # dated navigation and visible header, not to the requested race date.
+    if '<title>ボートレース大村&gt; 今節の潮見</title>' not in html:
+        raise ValueError('unexpected Omura official page')
+    links = re.findall(r'href=["\x27]/yosou/point\.php\?day=(\d{8})["\x27]', html)
+    if set(links) != {anchor.strftime('%Y%m%d')}:
+        raise ValueError('Omura page date and JST fetch date disagree')
+    today = re.findall(r'<p id="today">\s*(.*?)</p>', html, re.S)
+    if len(today) != 1:
+        raise ValueError('missing unique Omura date header')
+    observed = normalize('NFKC', unescape(re.sub(r'<[^>]*>', '', today[0])))
+    if re.sub(r'\s+', '', observed) != f'{anchor.month}/{anchor.day}({anchor.isoweekday()%7})':
+        # The mobile/desktop source may zero-pad its month or day.
+        m = re.fullmatch(r'(\d{1,2})/(\d{1,2})\((\d)\)', re.sub(r'\s+', '', observed))
+        if not m or tuple(map(int, m.groups())) != (anchor.month, anchor.day, anchor.isoweekday()%7):
+            raise ValueError('Omura visible date and JST fetch date disagree')
+
+    groups = [t[1:] for t in TideTables(html).tables
+              if t and [c[1] for c in t[0]] == ['', '', '干潮', '満潮', '潮']
+              and all(c[0] == 'th' for c in t[0])]
+    if len(groups) != 1 or not 1 <= len(groups[0]) <= 12:
+        raise ValueError('missing or ambiguous Omura event tide table')
+    window = [anchor+timedelta(days=n) for n in range(-12, 22)]
+    rows, previous = {}, None
+    for row in groups[0]:
+        if len(row) != 5 or any(c[0] != 'td' for c in row):
+            raise ValueError('unexpected Omura tide row')
+        md, stage, low_text, high_text, phase = [normalize('NFKC', c[1]) for c in row]
+        m = re.fullmatch(r'(\d{1,2})月(\d{1,2})日', md)
+        if not m or not stage or phase not in PHASES:
+            raise ValueError('invalid Omura event row')
+        dates = [d for d in window if (d.month, d.day) == tuple(map(int,m.groups()))]
+        if len(dates) != 1 or (previous and dates[0] != previous+timedelta(days=1)):
+            raise ValueError('Omura event dates must form one current consecutive series')
+        previous = dates[0]
+        low, high = clocks(low_text), clocks(high_text)
+        if set(high) & set(low):
+            raise ValueError('ambiguous Omura tide times')
+        if low or high:
+            rows[previous.isoformat()] = dict(measurement=False, tide_phase=phase,
+                                              high_times_jst=high, low_times_jst=low)
+    if not rows or date.fromisoformat(max(rows)) < anchor:
+        raise ValueError('no current Omura event tide data')
+    return rows
+
+
 def parse(raw, code, anchor):
     html = raw.decode('utf-8')
+    if code == '24':
+        return parse_omura(html, anchor)
     if code in FULL_DATE_TITLE:
         if not re.search(r'<title>[^<]*' + re.escape(FULL_DATE_TITLE[code]) + r'[^<]*潮見表', html):
             raise ValueError('unexpected official full-date tide source')
