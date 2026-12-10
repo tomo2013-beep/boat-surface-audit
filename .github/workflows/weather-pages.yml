@@ -67,6 +67,9 @@ jobs:
           if ! timeout 55s python3 scripts/collect_edogawa_tide.py _site/data/edogawa-tide.json; then
             echo "::warning::Edogawa monthly tide PDF unavailable; other venues are unaffected."
           fi
+          if ! timeout 75s python3 scripts/collect_hamanako_tide.py _site/data/hamanako-tide.json; then
+            echo "::warning::Hamanako series-guide tide data unavailable; other venues are unaffected."
+          fi
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
