@@ -94,6 +94,57 @@ def parse_omura(html, anchor):
     return rows
 
 
+def validate_kojima_today(html, anchor):
+    # The schedule prints the month on the first day and at month changes.
+    marker = r'<dt\b[^>]*class="[^"]*\btoday\b[^"]*"[^>]*>'
+    markers = list(re.finditer(marker, html))
+    if not markers:  # Idle days do not always identify "today".
+        return
+    error = 'Kojima page and fetch date disagree'
+    if len(markers) != 1:
+        raise ValueError(error)
+    tail = r'\s*(?:(\d{1,2})/)?(\d{1,2})\s*</dt>\s*<dd[^>]*>\s*([月火水木金土日])\s*</dd>'
+    today = re.search(marker + tail, html)
+    if not today:
+        raise ValueError(error)
+    month, day, weekday = today.groups()
+    if month is not None:
+        if (int(month), int(day), weekday) != (anchor.month, anchor.day, DAYS[anchor.weekday()]):
+            raise ValueError(error)
+        return
+    if (int(day), weekday) != (anchor.day, DAYS[anchor.weekday()]):
+        raise ValueError(error)
+    schedules = [m for m in re.finditer(r'<dl\b[^>]*class="[^"]*\bschedule\b[^"]*"[^>]*>(.*?)</dl>', html, re.S)
+                 if m.start(1) <= today.start() and today.end() <= m.end(1)]
+    if len(schedules) != 1:
+        raise ValueError(error)
+    # A short day may only inherit the previous explicit month within this
+    # schedule, not from the clock or the tide table. Validate the whole prefix.
+    prefix = html[schedules[0].start(1):today.start()]
+    pair = re.compile(r'<dt\b[^>]*>' + tail)
+    prior = list(pair.finditer(prefix))
+    if not prior or pair.sub('', prefix).strip():
+        raise ValueError(error)
+    last = None
+    for match in prior:
+        m, d, w = match.groups()
+        if m is None and last is None:
+            raise ValueError(error)
+        choices = []
+        for year in (anchor.year-1, anchor.year, anchor.year+1) if m is not None else (last.year,):
+            try:
+                candidate = date(year, int(m) if m is not None else last.month, int(d))
+            except ValueError:
+                continue
+            if 0 < (anchor-candidate).days <= 31 and DAYS[candidate.weekday()] == w and (last is None or candidate > last):
+                choices.append(candidate)
+        if len(choices) != 1:
+            raise ValueError(error)
+        last = choices[0]
+    if (last.year, last.month) != (anchor.year, anchor.month):
+        raise ValueError(error)
+
+
 def parse(raw, code, anchor):
     html = raw.decode('utf-8')
     if code == '24':
@@ -105,15 +156,7 @@ def parse(raw, code, anchor):
         if not re.search(r'<title>[^<]*潮汐表[^<]*ボートレース児島', html) or not re.search(
                 r'<h6>\s*宇野港の満潮・干潮時刻を表示しています\s*</h6>', html):
             raise ValueError('unexpected Kojima source or reference port')
-        # If the source explicitly names today, it must agree. On idle days a
-        # header without an identified today is allowed; match dates by weekday.
-        today = re.findall(
-            r'<dt\b[^>]*class="[^"]*\btoday\b[^"]*"[^>]*>\s*(\d{1,2})/(\d{1,2})\s*</dt>\s*<dd[^>]*>\s*([月火水木金土日])\s*</dd>',
-            html)
-        if re.search(r'<dt\b[^>]*class="[^"]*\btoday\b', html) and (
-                len(today) != 1 or (int(today[0][0]), int(today[0][1]), today[0][2])
-                != (anchor.month, anchor.day, DAYS[anchor.weekday()])):
-            raise ValueError('Kojima page and fetch date disagree')
+        validate_kojima_today(html, anchor)
     else:
         raise ValueError('unsupported venue')
 
