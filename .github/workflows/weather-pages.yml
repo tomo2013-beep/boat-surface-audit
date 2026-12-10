@@ -21,7 +21,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/configure-pages@v5
-      - name: Stage tracked site files and fetch Marugame official tide table
+      - name: Stage tracked site files and fetch official tide tables
         env:
           EVENT_NAME: ${{ github.event_name }}
         run: |
@@ -35,6 +35,12 @@ jobs:
           fi
           if ! python3 scripts/collect_naruto_tide.py _site/data/naruto-tide.json; then
             echo "::warning::Naruto tide table unavailable; Marugame and the weather app are unaffected."
+          fi
+          if ! python3 scripts/collect_setouchi_tide.py 18 _site/data/tokuyama-tide.json; then
+            echo "::warning::Tokuyama tide table unavailable; other venues are unaffected."
+          fi
+          if ! python3 scripts/collect_setouchi_tide.py 16 _site/data/kojima-tide.json; then
+            echo "::warning::Kojima tide table unavailable; other venues are unaffected."
           fi
       - uses: actions/upload-pages-artifact@v4
         with:
