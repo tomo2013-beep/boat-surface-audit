@@ -1,0 +1,53 @@
+name: Deploy weather app and refresh official tide table
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 21 * * *' # 06:17 JST daily
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: weather-app-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/configure-pages@v5
+      - name: Stage tracked site files and fetch Marugame official tide table
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p _site
+          git archive HEAD | tar --exclude=.github --exclude=scripts --exclude=README-tide.md -xf - -C _site
+          test -s _site/index.html
+          if ! python3 scripts/collect_marugame_tide.py _site/data/marugame-tide.json; then
+            if [ "$EVENT_NAME" = schedule ]; then exit 1; fi
+            echo "::warning::Official tide table unavailable; deploying app with manual tide fallback."
+          fi
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+          retention-days: 1
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
