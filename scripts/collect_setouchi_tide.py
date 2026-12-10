@@ -1,0 +1,145 @@
+"""Collect only numeric official tide-table data for Tokuyama and Kojima."""
+from argparse import ArgumentParser
+from datetime import date, datetime, timedelta
+from hashlib import sha256
+from pathlib import Path
+from subprocess import run
+import json
+import re
+
+from collect_marugame_tide import JST, TideTables, WEEK
+
+SOURCES = {
+    '18': 'https://www.boatrace-tokuyama.jp/modules/datafile/?page=index_tide_table',
+    '16': 'https://www.kojimaboat.jp/01shiomi/shiomi.htm',
+}
+PHASES = {'大潮', '中潮', '小潮', '長潮', '若潮'}
+DAYS = '月火水木金土日'
+EMPTY = {'-', '―', '－', '—', 'なし', ''}
+TOKU = ['日付', '干潮', '満潮']
+KOJI = ['日付', '日程', '満潮時刻', '干潮時刻', '潮周り']
+
+
+def clocks(s):
+    if s in EMPTY:
+        return []
+    out = []
+    for t in re.split(r'[\s、・/,]+', s):
+        if not re.fullmatch(r'(?:[01]?[0-9]|2[0-3]):[0-5][0-9]', t):
+            raise ValueError('invalid tide time')
+        out.append(t.zfill(5))
+    if len(out) > 4 or len(set(out)) != len(out):
+        raise ValueError('duplicate or excessive tide times')
+    return sorted(out)
+
+
+def event_height(s, times):
+    if not times and s in EMPTY:
+        return []
+    if len(times) != 1 or not re.fullmatch(r'-?\d{1,2}\.\d{1,2}\s*m', s):
+        raise ValueError('unexpected height or missing corresponding time')
+    return [float(s[:-1])]
+
+
+def parse(raw, code, anchor):
+    html = raw.decode('utf-8')
+    if code == '18':
+        if not re.search(r'<title>[^<]*ボートレース徳山[^<]*潮見表', html):
+            raise ValueError('unexpected Tokuyama source')
+    elif code == '16':
+        if not re.search(r'<title>[^<]*潮汐表[^<]*ボートレース児島', html) or not re.search(
+                r'<h6>\s*宇野港の満潮・干潮時刻を表示しています\s*</h6>', html):
+            raise ValueError('unexpected Kojima source or reference port')
+        # If the source explicitly names today, it must agree. On idle days a
+        # header without an identified today is allowed; match dates by weekday.
+        today = re.findall(
+            r'<dt\b[^>]*class="[^"]*\btoday\b[^"]*"[^>]*>\s*(\d{1,2})/(\d{1,2})\s*</dt>\s*<dd[^>]*>\s*([月火水木金土日])\s*</dd>',
+            html)
+        if re.search(r'<dt\b[^>]*class="[^"]*\btoday\b', html) and (
+                len(today) != 1 or (int(today[0][0]), int(today[0][1]), today[0][2])
+                != (anchor.month, anchor.day, DAYS[anchor.weekday()])):
+            raise ValueError('Kojima page and fetch date disagree')
+    else:
+        raise ValueError('unsupported venue')
+
+    rows = {}
+    for table in TideTables(html).tables:
+        if not table or [x[1] for x in table[0]] != (TOKU if code == '18' else KOJI):
+            continue
+        groups = table[1:]
+        if code == '18':
+            if not groups or [x[1] for x in groups[0]] != ['時刻', '潮位', '時刻', '潮位']:
+                raise ValueError('unexpected Tokuyama subheader')
+            groups = groups[1:]
+        for row in groups:
+            if len(row) != 5 or any(x[0] != 'td' for x in row):
+                raise ValueError('unexpected tide row')
+            ds, one, two, three, four = [x[1] for x in row]
+            record = {'measurement': False}
+            if code == '18':
+                m = re.fullmatch(r'(\d{4})/(\d{1,2})/(\d{1,2})', ds)
+                if not m:
+                    raise ValueError('expected explicit date')
+                day = date(*map(int, m.groups()))
+                if not -35 <= (day-anchor).days <= 125:
+                    continue
+                low, high = clocks(one), clocks(three)
+                record.update(published_low_height_m=event_height(two, low),
+                              published_high_height_m=event_height(four, high))
+            else:
+                m = re.fullmatch(r'(\d{1,2})/(\d{1,2})\s*([月火水木金土日])', ds)
+                if not m or row[0][2] != WEEK[DAYS.index(m[3])]:
+                    raise ValueError('inconsistent weekday')
+                found = []
+                for year in (anchor.year-1, anchor.year, anchor.year+1):
+                    try:
+                        d = date(year, int(m[1]), int(m[2]))
+                    except ValueError:
+                        continue
+                    if -35 <= (d-anchor).days <= 125 and DAYS[d.weekday()] == m[3]:
+                        found.append(d)
+                if len(found) != 1:
+                    raise ValueError('cannot assign year safely')
+                day = found[0]
+                high, low = clocks(two), clocks(three)
+                if four not in PHASES:
+                    raise ValueError('unknown tide phase')
+                record['tide_phase'] = four
+            if set(high) & set(low) or day.isoformat() in rows:
+                raise ValueError('ambiguous event or duplicate date')
+            if high or low:
+                rows[day.isoformat()] = dict(record, high_times_jst=high, low_times_jst=low)
+    if not rows or len(rows) > 132 or date.fromisoformat(max(rows)) < anchor:
+        raise ValueError('no usable current table')
+    return dict(sorted(rows.items()))
+
+
+def main():
+    ap = ArgumentParser()
+    ap.add_argument('venue', choices=SOURCES)
+    ap.add_argument('output', type=Path)
+    arg = ap.parse_args()
+    url = SOURCES[arg.venue]
+    raw = run(['curl', '--fail', '--silent', '--show-error', '--proto', '=https',
+               '--max-time', '18', '--retry', '1', '--retry-max-time', '25',
+               '--max-filesize', str(1024*1024), url],
+              capture_output=True, check=True, timeout=40).stdout
+    if not raw or len(raw) > 1024*1024:
+        raise ValueError('invalid official page size')
+    fetched = datetime.now(JST)
+    rows = parse(raw, arg.venue, fetched.date())
+    data = dict(schema='boat-venue-tide-table/1.0', venue_code=arg.venue,
+                source_url=url, fetched_at_jst=fetched.isoformat(timespec='seconds'),
+                source_sha256=sha256(raw).hexdigest(),
+                kind='venue_published_tide_table_reference_only', dates=rows)
+    if arg.venue == '16':
+        data.update(reference_location='宇野港', location_relation='other_named_port')
+    arg.output.parent.mkdir(parents=True, exist_ok=True)
+    tmp = arg.output.with_suffix('.tmp')
+    tmp.write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':'))+'\n', encoding='utf-8')
+    tmp.replace(arg.output)
+    print(f'{arg.venue}: {len(rows)} dates; {min(rows)} to {max(rows)}')
+
+
+if __name__ == '__main__':
+    main()
