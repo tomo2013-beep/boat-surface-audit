@@ -70,6 +70,9 @@ jobs:
           if ! timeout 75s python3 scripts/collect_hamanako_tide.py _site/data/hamanako-tide.json; then
             echo "::warning::Hamanako series-guide tide data unavailable; other venues are unaffected."
           fi
+          if ! timeout 75s python3 scripts/collect_heiwajima_tide.py _site/data/heiwajima-tide.json; then
+            echo "::warning::Heiwajima racecard tide data unavailable; other venues are unaffected."
+          fi
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
