@@ -1,4 +1,4 @@
-"""Collect only numeric official tide-table data for Tokuyama and Kojima."""
+"""Collect only numeric official tide-table data for Tokuyama, Kojima and Shimonoseki."""
 from argparse import ArgumentParser
 from datetime import date, datetime, timedelta
 from hashlib import sha256
@@ -11,12 +11,14 @@ from collect_marugame_tide import JST, TideTables, WEEK
 
 SOURCES = {
     '18': 'https://www.boatrace-tokuyama.jp/modules/datafile/?page=index_tide_table',
+    '19': 'https://www.boatrace-shimonoseki.jp/modules/datafile/?page=index_tide_table',
     '16': 'https://www.kojimaboat.jp/01shiomi/shiomi.htm',
 }
 PHASES = {'大潮', '中潮', '小潮', '長潮', '若潮'}
 DAYS = '月火水木金土日'
 EMPTY = {'-', '―', '－', '—', 'なし', ''}
-TOKU = ['日付', '干潮', '満潮']
+FULL_DATE_TITLE = {'18': 'ボートレース徳山', '19': 'ボートレース下関'}
+FULL_DATE_HEADER = ['日付', '干潮', '満潮']
 KOJI = ['日付', '日程', '満潮時刻', '干潮時刻', '潮周り']
 
 
@@ -43,9 +45,9 @@ def event_height(s, times):
 
 def parse(raw, code, anchor):
     html = raw.decode('utf-8')
-    if code == '18':
-        if not re.search(r'<title>[^<]*ボートレース徳山[^<]*潮見表', html):
-            raise ValueError('unexpected Tokuyama source')
+    if code in FULL_DATE_TITLE:
+        if not re.search(r'<title>[^<]*' + re.escape(FULL_DATE_TITLE[code]) + r'[^<]*潮見表', html):
+            raise ValueError('unexpected official full-date tide source')
     elif code == '16':
         if not re.search(r'<title>[^<]*潮汐表[^<]*ボートレース児島', html) or not re.search(
                 r'<h6>\s*宇野港の満潮・干潮時刻を表示しています\s*</h6>', html):
@@ -64,19 +66,19 @@ def parse(raw, code, anchor):
 
     rows = {}
     for table in TideTables(html).tables:
-        if not table or [x[1] for x in table[0]] != (TOKU if code == '18' else KOJI):
+        if not table or [x[1] for x in table[0]] != (FULL_DATE_HEADER if code in FULL_DATE_TITLE else KOJI):
             continue
         groups = table[1:]
-        if code == '18':
+        if code in FULL_DATE_TITLE:
             if not groups or [x[1] for x in groups[0]] != ['時刻', '潮位', '時刻', '潮位']:
-                raise ValueError('unexpected Tokuyama subheader')
+                raise ValueError('unexpected full-date tide subheader')
             groups = groups[1:]
         for row in groups:
             if len(row) != 5 or any(x[0] != 'td' for x in row):
                 raise ValueError('unexpected tide row')
             ds, one, two, three, four = [x[1] for x in row]
             record = {'measurement': False}
-            if code == '18':
+            if code in FULL_DATE_TITLE:
                 m = re.fullmatch(r'(\d{4})/(\d{1,2})/(\d{1,2})', ds)
                 if not m:
                     raise ValueError('expected explicit date')
