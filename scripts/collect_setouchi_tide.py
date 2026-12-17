@@ -16,7 +16,7 @@ SOURCES = {
     '19': 'https://www.boatrace-shimonoseki.jp/modules/datafile/?page=index_tide_table',
     '16': 'https://www.kojimaboat.jp/01shiomi/shiomi.htm',
     '20': 'https://www.wmb.jp/modules/datafile/?page=index_tide_table',
-    '24': 'https://alb.omurakyotei.jp/sio/',
+    '24': 'https://www.omurakyotei.jp/sio/',
 }
 PHASES = {'大潮', '中潮', '小潮', '長潮', '若潮'}
 DAYS = '月火水木金土日'
@@ -53,7 +53,11 @@ def parse_omura(html, anchor):
     if '<title>ボートレース大村&gt; 今節の潮見</title>' not in html:
         raise ValueError('unexpected Omura official page')
     links = re.findall(r'href=["\x27]/yosou/point\.php\?day=(\d{8})["\x27]', html)
-    if set(links) != {anchor.strftime('%Y%m%d')}:
+    # The current official page dates its navigation with the venue-24
+    # race standings URL in its primary navigation (not the series submenu).
+    standings = re.findall(
+        r'<a\s+class=["\x27]ranking["\x27]\s+href=["\x27]https://www\.boatrace\.jp/owpc/pc/race/pointrank\?jcd=24(?:&amp;|&)hd=(\d{8})["\x27]', html)
+    if set(links + standings) != {anchor.strftime('%Y%m%d')}:
         raise ValueError('Omura page date and JST fetch date disagree')
     today = re.findall(r'<p id="today">\s*(.*?)</p>', html, re.S)
     if len(today) != 1:
