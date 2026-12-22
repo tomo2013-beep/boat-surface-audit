@@ -4188,7 +4188,7 @@ function extract(doc,raw,receivedMs){
   const name=txt(c[2].querySelector('a')),id=profile(c[2].querySelector('a')),photo=profile(c[1].querySelector('a'));
   if(!name||!id||photo!==id){record.warnings.push('選手登録番号照合失敗：'+n+'号艇');continue;}
   const display=compact(c[4]),time=validTime(display);
-  frames.push({frame:n,registration_number:id,name,exhibition_time_seconds:time,exhibition_time_raw:display||null,exhibition_st:null,exhibition_st_raw:null,exhibition_course:null,source_url:t.url});
+  frames.push({frame:n,registration_number:id,name,exhibition_time_seconds:time,exhibition_time_raw:display||null,exhibition_st:null,exhibition_st_raw:null,exhibition_course:null,participation_status:body.classList.contains('is-miss')&&time===null?'official_absence_candidate':'not_marked_absent',source_table_row_class:body.className,source_url:t.url});
  }
  if(frames.length!==6||new Set(frames.map(r=>r.frame)).size!==6||new Set(frames.map(r=>r.registration_number)).size!==6){record.status='roster_unconfirmed';return record;}
  record.racers=frames.sort((a,b)=>a.frame-b.frame);
@@ -4200,19 +4200,25 @@ function extract(doc,raw,receivedMs){
   const linked=frame>=1&&frame<=6&&Number.isInteger(frame)&&b?.classList.contains('is-type'+frame)&&src.endsWith('/img_boat2_'+frame+'.png');
   return {frame,linked,raw,value:st(raw)};
  });
- const validOrder=sr.length===6&&sr.every(r=>r.linked)&&new Set(sr.map(r=>r.frame)).size===6;
- // The displayed order is the course order, never the boat number. Don't infer it from blank placeholders.
- if(validOrder){
-  const allTimes=sr.every(r=>r.value!==null);
+ const validRows=sr.length>=1&&sr.length<=6&&sr.every(r=>r.linked)&&new Set(sr.map(r=>r.frame)).size===sr.length;
+ const absences=record.racers.filter(r=>r.participation_status==='official_absence_candidate');
+ const absenceBound=validRows&&absences.length>0&&sr.length===6-absences.length&&sr.every(x=>!absences.some(r=>r.frame===x.frame))&&sr.every(x=>x.value!==null);
+ if(absenceBound)for(const r of absences)r.participation_status='official_absence_display';
+ const validOrder=validRows&&(sr.length===6&&absences.length===0||absenceBound);
+ // Retain ST when the boat identifier is unique, even if the full course order is unconfirmed.
+ if(validRows){
+  const allTimes=validOrder&&sr.every(r=>r.value!==null);
   for(const [index,v] of sr.entries()){
    const r=record.racers.find(x=>x.frame===v.frame);
    r.exhibition_st=v.value;r.exhibition_st_raw=v.raw||null;
    if(allTimes)r.exhibition_course=index+1;
   }
- }else if(sr.length){record.warnings.push('展示並びの6艇対応が不一致。ST・進入は未確認。');}
+ }
+ if(sr.length&&!validOrder)record.warnings.push('展示並びの全艇対応が未確認。進入は未確認。');
  const c=record.coverage;
+ c.not_applicable=absenceBound?absences.length:0;c.applicable_expected=6-c.not_applicable;
  c.time=record.racers.filter(r=>r.exhibition_time_seconds!==null).length;c.st=record.racers.filter(r=>r.exhibition_st!==null).length;c.course=record.racers.filter(r=>r.exhibition_course!==null).length;c.complete=record.racers.filter(r=>r.exhibition_time_seconds!==null&&r.exhibition_st!==null&&r.exhibition_course!==null).length;
- record.status=c.complete===6?'complete_reference':c.time||c.st||c.course?'partial':sr.length===0?'publication_pending':'format_unconfirmed';
+ record.status=c.complete===6?'complete_reference':c.not_applicable&&c.complete===c.applicable_expected?'complete_active_reference':c.time||c.st||c.course?'partial':sr.length===0?'publication_pending':'format_unconfirmed';
  if(record.status==='publication_pending' && record.availability_status==='archive_or_after_cutoff')record.status='unavailable_after_cutoff';
  return record;
 }
@@ -4221,11 +4227,11 @@ const active=()=>{const a=target(g('url')?.value),b=target(g('flowUrl186')?.valu
 function start(raw,key){const t=target(raw);epoch=key;current=t?{race_id:t.id,status:'loading'}:null;paint();}
 function receive(doc,raw,key,ms){const t=target(raw);if(key!==epoch||!t||active()?.id!==t.id)return;try{current=extract(doc,raw,ms);}catch(e){current={race_id:t.id,status:'format_unconfirmed'};console.warn('展示欄の解析失敗（気象処理は継続）');}paint();}
 function fail(raw,key){if(key!==epoch||current?.status!=='loading')return;current={race_id:target(raw)?.id,status:'fetch_error'};paint();}
-const stateText={loading:'公式直前情報を取得中',complete_reference:'6艇の公式展示を取得（参考・目視未照合）',publication_pending:'展示の公式発表待ち',partial:'一部のみ取得・不足あり',format_unconfirmed:'展示欄の形式を確認できません',identity_mismatch:'公式応答の対象レース不一致',identity_unconfirmed:'公式応答の対象レース未確認',source_unavailable:'公式直前情報を確認できません',roster_unconfirmed:'6艇の選手を照合できません',unavailable_after_cutoff:'締切後・展示情報なし',fetch_error:'取得失敗・再取得できます'};
+const stateText={loading:'公式直前情報を取得中',complete_reference:'6艇の公式展示を取得（参考・目視未照合）',complete_active_reference:'出走対象艇の公式展示を取得（公式欠場表示あり・参考）',publication_pending:'展示の公式発表待ち',partial:'一部のみ取得・不足あり',format_unconfirmed:'展示欄の形式を確認できません',identity_mismatch:'公式応答の対象レース不一致',identity_unconfirmed:'公式応答の対象レース未確認',source_unavailable:'公式直前情報を確認できません',roster_unconfirmed:'6艇の選手を照合できません',unavailable_after_cutoff:'締切後・展示情報なし',fetch_error:'取得失敗・再取得できます'};
 function forRace(id){return current?.race_id===id&&active()?.id===id?current:null;}
-function paint(){const p=g('exhibitionStatus281');if(!p)return;const t=active(),r=t&&forRace(t.id);const c=r?.coverage;const message=(stateText[r?.status]||'対象レースの公式展示取得待ち')+(c?' ／ 展示タイム '+c.time+'/6・ST '+c.st+'/6・進入 '+c.course+'/6':'')+(r?.availability_status==='archive_or_after_cutoff'?' ／ 締切後・事後検証用':r?.client_retrieval_before_scheduled_deadline?' ／ 予定締切前の端末受信記録あり（正式時刻監査は別）':'');p.textContent=message;
+function paint(){const p=g('exhibitionStatus281');if(!p)return;const t=active(),r=t&&forRace(t.id);const c=r?.coverage;const message=(stateText[r?.status]||'対象レースの公式展示取得待ち')+(c?' ／ 展示タイム '+c.time+'/'+(c.applicable_expected??6)+'・ST '+c.st+'/'+(c.applicable_expected??6)+'・進入 '+c.course+'/'+(c.applicable_expected??6)+(c.not_applicable?' ／ 公式欠場表示 '+c.not_applicable+'艇':''):'')+(r?.availability_status==='archive_or_after_cutoff'?' ／ 締切後・事後検証用':r?.client_retrieval_before_scheduled_deadline?' ／ 予定締切前の端末受信記録あり（正式時刻監査は別）':'');p.textContent=message;
  const body=g('exhibitionRows281');body.replaceChildren();
- for(const x of r?.racers||[]){const tr=document.createElement('tr');for(const v of [x.frame,x.name,x.exhibition_time_raw??'未取得',x.exhibition_st_raw??'未取得',x.exhibition_course??'未取得']){const td=document.createElement('td');td.textContent=String(v);tr.append(td)}body.append(tr);}
+ for(const x of r?.racers||[]){const tr=document.createElement('tr');for(const v of [x.frame,x.name,x.exhibition_time_raw??(x.participation_status==='official_absence_display'?'欠場表示':'未取得'),x.exhibition_st_raw??'未取得',x.exhibition_course??'未取得']){const td=document.createElement('td');td.textContent=String(v);tr.append(td)}body.append(tr);}
  g('exhibitionTable281').hidden=!r?.racers?.length;g('exhibitionRetry281').disabled=!t||r?.status==='loading';
 }
 function handoff(a){
